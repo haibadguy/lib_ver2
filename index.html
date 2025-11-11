@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hệ thống Quản lý Thư viện - Prototype</title>
+    <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <header class="header" id="header">
+            <div class="container">
+                <div class="header-content">
+                    <h1 class="logo">📚 Thư viện</h1>
+                    <nav class="nav" id="nav"></nav>
+                    <div class="user-info" id="userInfo"></div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main" id="main">
+            <div class="container" id="content"></div>
+        </main>
+
+        <!-- Modal Container -->
+        <div id="modalContainer"></div>
+
+        <!-- Toast Container -->
+        <div id="toastContainer" class="toast-container"></div>
+    </div>
+
+    <script src="src/data.js"></script>
+    <script src="src/utils.js"></script>
+    <script src="src/app.js"></script>
+</body>
+</html>

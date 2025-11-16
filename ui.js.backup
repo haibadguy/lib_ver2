@@ -1,0 +1,508 @@
+// UI Rendering Functions
+
+const UI = {
+    // Render Dashboard
+    renderDashboard() {
+        const user = app.currentUser;
+        const bookTitles = DB.get('bookTitles');
+        const users = DB.get('users');
+        const borrowings = DB.get('borrowings');
+        const fines = DB.get('fines');
+
+        const totalBooks = bookTitles.reduce((sum, book) => sum + book.totalCopies, 0);
+        const availableBooks = bookTitles.reduce((sum, book) => sum + book.availableCopies, 0);
+        const borrowedBooks = borrowings.filter(b => b.status === 'BORROWED').length;
+        const overdueBooks = borrowings.filter(b => {
+            if (b.status !== 'BORROWED') return false;
+            return Utils.getOverdueDays(b.dueDate) > 0;
+        }).length;
+        const totalFines = fines.reduce((sum, fine) => sum + fine.amount, 0);
+
+        let content = `
+            <div class="page-title">
+                <h2>📊 Trang chủ</h2>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-icon blue">📚</div>
+                    <div class="stat-info">
+                        <h3>${totalBooks}</h3>
+                        <p>Tổng số sách</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon green">✅</div>
+                    <div class="stat-info">
+                        <h3>${availableBooks}</h3>
+                        <p>Sách có sẵn</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon orange">📖</div>
+                    <div class="stat-info">
+                        <h3>${borrowedBooks}</h3>
+                        <p>Đang mượn</p>
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon red">⚠️</div>
+                    <div class="stat-info">
+                        <h3>${overdueBooks}</h3>
+                        <p>Quá hạn</p>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        if (user.role === 'librarian' || user.role === 'accountant') {
+            content += `
+                <div class="card">
+                    <div class="card-header">💰 Thống kê phí phạt</div>
+                    <p style="font-size: 24px; color: #dc3545; font-weight: bold;">
+                        ${Utils.formatCurrency(totalFines)}
+                    </p>
+                </div>
+            `;
+        }
+
+        content += `
+            <div class="card">
+                <div class="card-header">📋 Sách mượn gần đây</div>
+                ${this.renderBorrowingsTable(borrowings.slice(-5).reverse())}
+            </div>
+        `;
+
+        return content;
+    },
+
+    // Render Book Management
+    renderBookManagement() {
+        const bookTitles = DB.get('bookTitles');
+        
+        return `
+            <div class="page-title">
+                <h2>📚 Quản lý sách</h2>
+                <button class="btn btn-small btn-success" onclick="UI.showAddBookModal()">+ Thêm đầu sách</button>
+            </div>
+
+            <div class="search-bar">
+                <input type="text" id="bookSearch" placeholder="Tìm kiếm sách (tên, tác giả, ISBN...)" 
+                    onkeyup="UI.searchBooks()">
+            </div>
+
+            <div id="bookList">
+                ${this.renderBookGrid(bookTitles)}
+            </div>
+        `;
+    },
+
+    // Render Book Grid
+    renderBookGrid(books) {
+        if (books.length === 0) {
+            return '<p class="text-center">Không tìm thấy sách nào.</p>';
+        }
+
+        return `
+            <div class="book-grid">
+                ${books.map(book => `
+                    <div class="book-card" onclick="UI.showBookDetail('${book.id}')">
+                        <div class="book-cover">${book.coverImage || '📕'}</div>
+                        <div class="book-info">
+                            <div class="book-title">${book.title}</div>
+                            <div class="book-author">${book.author}</div>
+                            <small style="color: #999;">Mã: ${book.id}</small><br>
+                            <small>Có sẵn: ${book.availableCopies}/${book.totalCopies}</small>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    },
+
+    // Search Books
+    searchBooks() {
+        const query = document.getElementById('bookSearch').value.toLowerCase();
+        const bookTitles = DB.get('bookTitles');
+        
+        const filtered = bookTitles.filter(book => 
+            book.title.toLowerCase().includes(query) ||
+            book.author.toLowerCase().includes(query) ||
+            book.isbn.includes(query) ||
+            book.id.toLowerCase().includes(query)
+        );
+
+        document.getElementById('bookList').innerHTML = this.renderBookGrid(filtered);
+    },
+
+    // Show Book Detail Modal
+    showBookDetail(bookId) {
+        const book = DB.find('bookTitles', b => b.id === bookId);
+        if (!book) return;
+
+        const copies = DB.filter('bookCopies', c => c.titleId === bookId);
+        const user = app.currentUser;
+
+        let content = `
+            <div class="modal-header">📖 Chi tiết sách</div>
+            <div style="margin-bottom: 20px;">
+                <div style="font-size: 72px; text-align: center; margin: 20px 0;">
+                    ${book.coverImage || '📕'}
+                </div>
+                <h3>${book.title}</h3>
+                <p><strong>Tác giả:</strong> ${book.author}</p>
+                <p><strong>Mã đầu sách:</strong> ${book.id}</p>
+                <p><strong>ISBN:</strong> ${book.isbn}</p>
+                <p><strong>Thể loại:</strong> ${book.category}</p>
+                <p><strong>Năm XB:</strong> ${book.year}</p>
+                <p><strong>Nhà XB:</strong> ${book.publisher}</p>
+                <p><strong>Ngôn ngữ:</strong> ${book.language}</p>
+                <p><strong>Giá bìa:</strong> ${Utils.formatCurrency(book.price)}</p>
+                <p><strong>Tổng bản:</strong> ${book.totalCopies} | <strong>Có sẵn:</strong> ${book.availableCopies}</p>
+            </div>
+
+            <div class="card-header">Danh sách bản sách</div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Mã bản sách</th>
+                            <th>Vị trí</th>
+                            <th>Tình trạng</th>
+                            <th>Trạng thái</th>
+                            ${user.role === 'librarian' ? '<th>Thao tác</th>' : ''}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${copies.map(copy => `
+                            <tr>
+                                <td>${copy.id}</td>
+                                <td>${copy.location}</td>
+                                <td>${Utils.getConditionBadge(copy.condition)}</td>
+                                <td>${Utils.getStatusBadge(copy.status)}</td>
+                                ${user.role === 'librarian' ? `
+                                    <td>
+                                        <button class="btn btn-small btn-warning" onclick="UI.showEditCopyModal('${copy.id}')">Sửa</button>
+                                        <button class="btn btn-small btn-danger" onclick="UI.deleteCopy('${copy.id}')">Xóa</button>
+                                    </td>
+                                ` : ''}
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="modal-footer">
+                ${user.role === 'librarian' ? `
+                    <button class="btn btn-small btn-success" onclick="UI.showAddCopyModal('${bookId}')">+ Thêm bản sách</button>
+                    <button class="btn btn-small btn-warning" onclick="UI.showEditBookModal('${bookId}')">Sửa đầu sách</button>
+                ` : ''}
+                ${user.role === 'reader' && book.availableCopies === 0 ? `
+                    <button class="btn btn-small btn-info" onclick="UI.reserveBook('${bookId}')">Đặt trước</button>
+                ` : ''}
+                <button class="btn btn-small btn-secondary" onclick="app.closeModal()">Đóng</button>
+            </div>
+        `;
+
+        app.showModal(content);
+    },
+
+    // Render Reader Management
+    renderReaderManagement() {
+        const readers = DB.filter('users', u => u.role === 'reader');
+
+        return `
+            <div class="page-title">
+                <h2>👥 Quản lý độc giả</h2>
+                <button class="btn btn-small btn-success" onclick="UI.showAddReaderModal()">+ Thêm độc giả</button>
+            </div>
+
+            <div class="search-bar">
+                <input type="text" id="readerSearch" placeholder="Tìm kiếm độc giả..." 
+                    onkeyup="UI.searchReaders()">
+            </div>
+
+            <div class="table-container" id="readerList">
+                ${this.renderReadersTable(readers)}
+            </div>
+        `;
+    },
+
+    // Render Readers Table
+    renderReadersTable(readers) {
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mã độc giả</th>
+                        <th>Họ tên</th>
+                        <th>Email</th>
+                        <th>Số điện thoại</th>
+                        <th>Loại độc giả</th>
+                        <th>Trạng thái</th>
+                        <th>Thao tác</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${readers.map(reader => `
+                        <tr>
+                            <td>${reader.id}</td>
+                            <td>${reader.name}</td>
+                            <td>${reader.email}</td>
+                            <td>${reader.phone}</td>
+                            <td>${this.getReaderTypeLabel(reader.readerType)}</td>
+                            <td>${Utils.getStatusBadge(reader.status)}</td>
+                            <td class="action-buttons">
+                                <button class="btn btn-small btn-info" onclick="UI.showReaderDetail('${reader.id}')">Chi tiết</button>
+                                <button class="btn btn-small btn-warning" onclick="UI.showEditReaderModal('${reader.id}')">Sửa</button>
+                                ${reader.status === 'ACTIVE' ? 
+                                    `<button class="btn btn-small btn-danger" onclick="UI.toggleReaderStatus('${reader.id}')">Khóa</button>` :
+                                    `<button class="btn btn-small btn-success" onclick="UI.toggleReaderStatus('${reader.id}')">Kích hoạt</button>`
+                                }
+                            </td>
+                        </tr>
+                    `).join('')}
+                </tbody>
+            </table>
+        `;
+    },
+
+    // Get Reader Type Label
+    getReaderTypeLabel(type) {
+        const labels = {
+            student: 'Sinh viên',
+            teacher: 'Giảng viên',
+            staff: 'Nhân viên'
+        };
+        return labels[type] || type;
+    },
+
+    // Render Borrowing Management
+    renderBorrowingManagement() {
+        const borrowings = DB.get('borrowings');
+
+        return `
+            <div class="page-title">
+                <h2>📋 Quản lý mượn trả</h2>
+                <button class="btn btn-small btn-success" onclick="UI.showBorrowModal()">+ Tạo phiếu mượn</button>
+            </div>
+
+            <div class="table-container">
+                ${this.renderBorrowingsTable(borrowings)}
+            </div>
+        `;
+    },
+
+    // Render Borrowings Table
+    renderBorrowingsTable(borrowings) {
+        if (borrowings.length === 0) {
+            return '<p class="text-center">Không có phiếu mượn nào.</p>';
+        }
+
+        const user = app.currentUser;
+
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>Mã mượn</th>
+                        <th>Độc giả</th>
+                        <th>Sách</th>
+                        <th>Ngày mượn</th>
+                        <th>Hạn trả</th>
+                        <th>Trạng thái</th>
+                        ${user.role === 'librarian' ? '<th>Thao tác</th>' : ''}
+                    </tr>
+                </thead>
+                <tbody>
+                    ${borrowings.map(b => {
+                        const reader = DB.find('users', u => u.id === b.readerId);
+                        const copy = DB.find('bookCopies', c => c.id === b.copyId);
+                        const book = copy ? DB.find('bookTitles', t => t.id === copy.titleId) : null;
+                        const overdueDays = Utils.getOverdueDays(b.dueDate);
+
+                        return `
+                            <tr>
+                                <td>${b.id}</td>
+                                <td>${reader ? reader.name : 'N/A'}</td>
+                                <td>${book ? book.title : 'N/A'}</td>
+                                <td>${Utils.formatDate(b.borrowDate)}</td>
+                                <td>
+                                    ${Utils.formatDate(b.dueDate)}
+                                    ${overdueDays > 0 && b.status === 'BORROWED' ? 
+                                        `<br><span class="badge badge-danger">Quá hạn ${overdueDays} ngày</span>` : ''}
+                                </td>
+                                <td>${Utils.getStatusBadge(b.status)}</td>
+                                ${user.role === 'librarian' ? `
+                                    <td class="action-buttons">
+                                        ${b.status === 'BORROWED' ? `
+                                            <button class="btn btn-small btn-success" onclick="UI.showReturnModal('${b.id}')">Trả sách</button>
+                                            ${Utils.canRenew(b) ? 
+                                                `<button class="btn btn-small btn-info" onclick="UI.renewBook('${b.id}')">Gia hạn</button>` :
+                                                ''
+                                            }
+                                        ` : ''}
+                                    </td>
+                                ` : ''}
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        `;
+    },
+
+    // Render My Books (for readers)
+    renderMyBooks() {
+        const user = app.currentUser;
+        const borrowings = DB.filter('borrowings', b => 
+            b.readerId === user.id && b.status === 'BORROWED'
+        );
+
+        return `
+            <div class="page-title">
+                <h2>📚 Sách đang mượn</h2>
+            </div>
+
+            <div class="table-container">
+                ${this.renderBorrowingsTable(borrowings)}
+            </div>
+        `;
+    },
+
+    // Render Reports
+    renderReports() {
+        return `
+            <div class="page-title">
+                <h2>📊 Báo cáo & Thống kê</h2>
+            </div>
+
+            <div class="card">
+                <div class="card-header">Chọn loại báo cáo</div>
+                <button class="btn btn-small" onclick="UI.showBorrowingReport()">📋 Báo cáo mượn trả</button>
+                <button class="btn btn-small" onclick="UI.showViolationReport()">⚠️ Báo cáo vi phạm</button>
+                <button class="btn btn-small" onclick="UI.showInventoryReport()">📦 Báo cáo tồn kho</button>
+                <button class="btn btn-small" onclick="UI.showRevenueReport()">💰 Báo cáo doanh thu</button>
+            </div>
+
+            <div id="reportContent"></div>
+        `;
+    },
+
+    // Show Borrowing Report
+    showBorrowingReport() {
+        const borrowings = DB.get('borrowings');
+        const reportData = borrowings.map(b => {
+            const reader = DB.find('users', u => u.id === b.readerId);
+            const copy = DB.find('bookCopies', c => c.id === b.copyId);
+            const book = copy ? DB.find('bookTitles', t => t.id === copy.titleId) : null;
+
+            return {
+                'Mã mượn': b.id,
+                'Độc giả': reader ? reader.name : 'N/A',
+                'Sách': book ? book.title : 'N/A',
+                'Ngày mượn': b.borrowDate,
+                'Hạn trả': b.dueDate,
+                'Trạng thái': b.status
+            };
+        });
+
+        document.getElementById('reportContent').innerHTML = `
+            <div class="card mt-20">
+                <div class="card-header">
+                    📋 Báo cáo mượn trả
+                    <button class="btn btn-small btn-success" onclick="Utils.exportToCSV(${JSON.stringify(reportData)}, 'BaoCaoMuonTra')" style="float: right;">
+                        📥 Xuất Excel
+                    </button>
+                </div>
+                <p>Tổng số phiếu mượn: <strong>${borrowings.length}</strong></p>
+            </div>
+        `;
+    },
+
+    // Show Add Book Modal
+    showAddBookModal() {
+        const content = `
+            <div class="modal-header">➕ Thêm đầu sách mới</div>
+            <form onsubmit="UI.saveNewBook(event)">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Tên sách *</label>
+                        <input type="text" id="bookTitle" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Tác giả *</label>
+                        <input type="text" id="bookAuthor" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Thể loại *</label>
+                        <input type="text" id="bookCategory" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Năm xuất bản *</label>
+                        <input type="number" id="bookYear" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>ISBN *</label>
+                        <input type="text" id="bookISBN" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Nhà xuất bản *</label>
+                        <input type="text" id="bookPublisher" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Ngôn ngữ *</label>
+                        <input type="text" id="bookLanguage" value="Tiếng Việt" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Giá bìa (VNĐ) *</label>
+                        <input type="number" id="bookPrice" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Ảnh bìa (emoji)</label>
+                    <input type="text" id="bookCover" placeholder="📕" maxlength="2">
+                </div>
+                <div class="modal-footer">
+                    <button type="submit" class="btn btn-small btn-success">Lưu</button>
+                    <button type="button" class="btn btn-small btn-secondary" onclick="app.closeModal()">Hủy</button>
+                </div>
+            </form>
+        `;
+        app.showModal(content);
+    },
+
+    // Save New Book
+    saveNewBook(event) {
+        event.preventDefault();
+        
+        const category = document.getElementById('bookCategory').value;
+        const newId = `CNTT-${category.substring(0, 4).toUpperCase()}-${DB.generateId('bookTitles', '').substring(3)}`;
+
+        const newBook = {
+            id: newId,
+            title: document.getElementById('bookTitle').value,
+            author: document.getElementById('bookAuthor').value,
+            category: category,
+            year: parseInt(document.getElementById('bookYear').value),
+            isbn: document.getElementById('bookISBN').value,
+            publisher: document.getElementById('bookPublisher').value,
+            language: document.getElementById('bookLanguage').value,
+            price: parseInt(document.getElementById('bookPrice').value),
+            coverImage: document.getElementById('bookCover').value || '📕',
+            totalCopies: 0,
+            availableCopies: 0
+        };
+
+        DB.add('bookTitles', newBook);
+        Utils.showAlert('Thêm đầu sách thành công!', 'success');
+        app.closeModal();
+        app.navigate('books');
+    }
+};

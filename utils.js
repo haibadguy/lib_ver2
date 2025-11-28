@@ -8,6 +8,19 @@ const Utils = {
         return date.toLocaleDateString('vi-VN');
     },
 
+    // Get today's date in local timezone (YYYY-MM-DD)
+    getTodayDate() {
+        return this.toLocalISODate(new Date());
+    },
+
+    // Convert Date object to YYYY-MM-DD respecting local timezone
+    toLocalISODate(date) {
+        if (!date) return '';
+        const localDate = new Date(date.getTime());
+        localDate.setMinutes(localDate.getMinutes() - localDate.getTimezoneOffset());
+        return localDate.toISOString().split('T')[0];
+    },
+
     // Calculate days between two dates
     daysBetween(date1, date2) {
         const d1 = new Date(date1);
@@ -17,8 +30,8 @@ const Utils = {
     },
 
     // Calculate overdue days
-    getOverdueDays(dueDate) {
-        const today = new Date();
+    getOverdueDays(dueDate, referenceDate = null) {
+        const today = referenceDate ? new Date(referenceDate) : new Date();
         today.setHours(0, 0, 0, 0);
         const due = new Date(dueDate);
         due.setHours(0, 0, 0, 0);

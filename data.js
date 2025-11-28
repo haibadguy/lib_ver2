@@ -683,7 +683,9 @@ const DB = {
         };
 
         for (let key in defaultData) {
-            localStorage.setItem(`library_${key}`, JSON.stringify(defaultData[key]));
+            const value = defaultData[key];
+            localStorage.setItem(`library_${key}`, JSON.stringify(value));
+            this._syncSequenceForTable(key, value);
         }
     },
 
@@ -732,16 +734,43 @@ const DB = {
         return data.filter(predicate);
     },
 
-    // Generate next ID
+    // Generate next ID without reusing deleted ones
     generateId(table, prefix = '') {
-        const data = this.get(table);
-        if (data.length === 0) return prefix + '001';
-        
-        const maxId = data.reduce((max, item) => {
-            const num = parseInt(item.id.replace(/\D/g, ''));
-            return num > max ? num : max;
-        }, 0);
-        return prefix + String(maxId + 1).padStart(3, '0');
+        const seqKey = this._getSequenceKey(table);
+        let lastValue = parseInt(localStorage.getItem(seqKey), 10);
+
+        if (isNaN(lastValue)) {
+            const data = this.get(table);
+            lastValue = data.reduce((max, item) => {
+                if (!item.id) return max;
+                const numeric = parseInt(String(item.id).replace(/\D/g, ''), 10);
+                return !isNaN(numeric) && numeric > max ? numeric : max;
+            }, 0);
+        }
+
+        const nextValue = lastValue + 1;
+        localStorage.setItem(seqKey, nextValue);
+        return prefix + String(nextValue).padStart(3, '0');
+    },
+
+    // Ensure borrowing records keep title references for integrity checks
+    ensureBorrowingTitleRefs() {
+        const borrowings = this.get('borrowings');
+        let updated = false;
+
+        const updatedBorrowings = borrowings.map(borrowing => {
+            if (borrowing.titleId) return borrowing;
+            const copy = this.find('bookCopies', c => c.id === borrowing.copyId);
+            if (copy) {
+                updated = true;
+                return { ...borrowing, titleId: copy.titleId };
+            }
+            return borrowing;
+        });
+
+        if (updated) {
+            this.set('borrowings', updatedBorrowings);
+        }
     },
 
     // Add activity log
@@ -766,8 +795,23 @@ const DB = {
             totalCopies: copies.length,
             availableCopies: available
         });
+    },
+
+    _getSequenceKey(table) {
+        return `library_seq_${table}`;
+    },
+
+    _syncSequenceForTable(table, data) {
+        const seqKey = this._getSequenceKey(table);
+        const maxValue = (data || []).reduce((max, item) => {
+            if (!item || !item.id) return max;
+            const numeric = parseInt(String(item.id).replace(/\D/g, ''), 10);
+            return !isNaN(numeric) && numeric > max ? numeric : max;
+        }, 0);
+        localStorage.setItem(seqKey, maxValue);
     }
 };
 
 // Initialize database on load
 DB.init();
+DB.ensureBorrowingTitleRefs();

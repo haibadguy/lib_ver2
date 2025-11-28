@@ -735,7 +735,7 @@ const UI = {
             location: document.getElementById('copyLocation').value,
             condition: document.getElementById('copyCondition').value,
             status: 'AVAILABLE',
-            dateAdded: new Date().toISOString().split('T')[0]
+            dateAdded: Utils.getTodayDate()
         };
 
         DB.add('bookCopies', newCopy);
@@ -819,6 +819,12 @@ const UI = {
             return;
         }
 
+        const hasHistory = DB.find('borrowings', b => b.copyId === copyId);
+        if (hasHistory) {
+            Utils.showAlert('Không thể xóa bản sách đã có lịch sử mượn trả!', 'danger');
+            return;
+        }
+
         if (!confirm(`Bạn có chắc chắn muốn xóa bản sách ${copyId}?`)) {
             return;
         }
@@ -840,6 +846,20 @@ const UI = {
         const copies = DB.filter('bookCopies', c => c.titleId === titleId);
         if (copies.length > 0) {
             Utils.showAlert(`Không thể xóa đầu sách! Còn ${copies.length} bản sách. Vui lòng xóa tất cả bản sách trước.`, 'danger');
+            return;
+        }
+
+        const borrowings = DB.get('borrowings');
+        const hasHistory = borrowings.some(b => {
+            if (b.titleId) {
+                return b.titleId === titleId;
+            }
+            const copyRef = DB.find('bookCopies', c => c.id === b.copyId);
+            return copyRef ? copyRef.titleId === titleId : false;
+        });
+
+        if (hasHistory) {
+            Utils.showAlert('Không thể xóa đầu sách vì đã phát sinh lịch sử mượn trả!', 'danger');
             return;
         }
 
@@ -990,7 +1010,7 @@ const UI = {
             role: 'reader',
             readerType: document.getElementById('readerType').value,
             status: 'ACTIVE',
-            createdDate: new Date().toISOString().split('T')[0]
+            createdDate: Utils.getTodayDate()
         };
 
         DB.add('users', newReader);
@@ -1209,9 +1229,23 @@ const UI = {
             return;
         }
 
+        let fulfilledReservation = null;
         if (copy.status !== 'AVAILABLE') {
-            Utils.showAlert(`Bản sách đang ở trạng thái ${copy.status}, không thể mượn!`, 'danger');
-            return;
+            if (copy.status === 'RESERVED') {
+                fulfilledReservation = DB.find('reservations', r =>
+                    r.titleId === copy.titleId &&
+                    r.readerId === readerId &&
+                    r.status === 'NOTIFIED'
+                );
+
+                if (!fulfilledReservation) {
+                    Utils.showAlert(`Bản sách đang ở trạng thái ${copy.status}, không thể mượn!`, 'danger');
+                    return;
+                }
+            } else {
+                Utils.showAlert(`Bản sách đang ở trạng thái ${copy.status}, không thể mượn!`, 'danger');
+                return;
+            }
         }
 
         // Create borrowing
@@ -1223,8 +1257,9 @@ const UI = {
             id: DB.generateId('borrowings', 'BOR'),
             readerId: readerId,
             copyId: copyId,
-            borrowDate: today.toISOString().split('T')[0],
-            dueDate: dueDate.toISOString().split('T')[0],
+            titleId: copy.titleId,
+            borrowDate: Utils.toLocalISODate(today),
+            dueDate: Utils.toLocalISODate(dueDate),
             returnDate: null,
             status: 'BORROWED',
             renewalCount: 0,
@@ -1234,6 +1269,21 @@ const UI = {
         DB.add('borrowings', newBorrowing);
         DB.update('bookCopies', copyId, { status: 'BORROWED' });
         DB.updateBookCopiesCount(copy.titleId);
+        
+        if (fulfilledReservation) {
+            DB.update('reservations', fulfilledReservation.id, {
+                status: 'COMPLETED',
+                completedDate: Utils.getTodayDate()
+            });
+
+            const waitingReservations = DB.filter('reservations', r =>
+                r.titleId === copy.titleId && r.status === 'WAITING'
+            ).sort((a, b) => a.position - b.position);
+
+            waitingReservations.forEach((res, index) => {
+                DB.update('reservations', res.id, { position: index + 1 });
+            });
+        }
         DB.addLog(app.currentUser.id, 'CREATE_BORROWING', `Tạo phiếu mượn ${newBorrowing.id}`, { borrowingId: newBorrowing.id });
 
         // Send notification
@@ -1297,7 +1347,7 @@ const UI = {
         const condition = document.getElementById('returnCondition').value;
         
         // Pass today as returnDate to calculate fine accurately
-        const today = new Date().toISOString().split('T')[0];
+        const today = Utils.getTodayDate();
         const fine = Utils.calculateFine(borrowing.dueDate, condition, bookPrice, today);
         document.getElementById('totalFine').textContent = Utils.formatCurrency(fine);
     },
@@ -1311,10 +1361,11 @@ const UI = {
         const reader = DB.find('users', u => u.id === borrowing.readerId);
         
         const returnCondition = document.getElementById('returnCondition').value;
-        const today = new Date().toISOString().split('T')[0];
+        const today = Utils.getTodayDate();
 
         // Calculate fine with return date
         const fineAmount = Utils.calculateFine(borrowing.dueDate, returnCondition, book.price, today);
+        const overdueDays = Utils.getOverdueDays(borrowing.dueDate, today);
 
         // Update borrowing
         DB.update('borrowings', borrowingId, {
@@ -1336,7 +1387,6 @@ const UI = {
         // Create fine if needed
         if (fineAmount > 0) {
             const reasons = [];
-            const overdueDays = Utils.getOverdueDays(borrowing.dueDate);
             if (overdueDays > 0) reasons.push(`Trả muộn ${overdueDays} ngày`);
             if (returnCondition === 'FAIR') reasons.push('Hỏng nhẹ');
             if (returnCondition === 'POOR') reasons.push('Hỏng nặng');
@@ -1428,13 +1478,13 @@ const UI = {
         newDueDate.setDate(newDueDate.getDate() + 7);
 
         DB.update('borrowings', borrowingId, {
-            dueDate: newDueDate.toISOString().split('T')[0],
+            dueDate: Utils.toLocalISODate(newDueDate),
             renewalCount: borrowing.renewalCount + 1
         });
 
         const reader = DB.find('users', u => u.id === borrowing.readerId);
         Utils.sendEmail(reader.email, 'Xác nhận gia hạn sách', 
-            `Sách đã được gia hạn. Hạn trả mới: ${Utils.formatDate(newDueDate.toISOString().split('T')[0])}`);
+            `Sách đã được gia hạn. Hạn trả mới: ${Utils.formatDate(Utils.toLocalISODate(newDueDate))}`);
 
         DB.addLog(app.currentUser.id, 'RENEW_BOOK', `Gia hạn sách ${borrowingId}`, { borrowingId });
 
@@ -1478,7 +1528,7 @@ const UI = {
             id: DB.generateId('reservations', 'RES'),
             readerId: reader.id,
             titleId: titleId,
-            reserveDate: new Date().toISOString().split('T')[0],
+            reserveDate: Utils.getTodayDate(),
             status: 'WAITING',
             notifiedDate: null,
             expiryDate: null,
@@ -1528,7 +1578,7 @@ const UI = {
             id: DB.generateId('reservations', 'RES'),
             readerId: reader.id,
             titleId: titleId,
-            reserveDate: new Date().toISOString().split('T')[0],
+            reserveDate: Utils.getTodayDate(),
             notifyDate: null,
             status: 'WAITING',
             position: position

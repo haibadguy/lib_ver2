@@ -3,6 +3,7 @@
 const app = {
     currentUser: null,
     currentPage: 'dashboard',
+    storageSyncPrompted: false,
 
     // Initialize app
     init() {
@@ -404,6 +405,19 @@ const app = {
         document.getElementById('loginPassword')?.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') {
                 this.login();
+            }
+        });
+
+        window.addEventListener('storage', (event) => {
+            if (!event.key || !event.key.startsWith('library_')) return;
+            if (this.storageSyncPrompted) return;
+
+            this.storageSyncPrompted = true;
+            const shouldReload = confirm('Dữ liệu đã thay đổi ở một tab khác. Tải lại trang để đồng bộ?');
+            if (shouldReload) {
+                window.location.reload();
+            } else {
+                this.storageSyncPrompted = false;
             }
         });
     }
